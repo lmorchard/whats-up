@@ -141,6 +141,70 @@
       gap: 0.85rem;
     }
 
+    .view-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface-2);
+    }
+    .view-toggle button {
+      border: 0;
+      border-radius: 0;
+      padding: 0.42rem 0.62rem;
+      background: transparent;
+      color: var(--muted);
+    }
+    .view-toggle button.active {
+      background: rgba(106, 169, 255, 0.2);
+      color: var(--text);
+    }
+
+    body.view-rows .grid {
+      grid-template-columns: 1fr;
+      gap: 0.6rem;
+    }
+    body.view-rows .card {
+      padding: 0.75rem 0.95rem;
+      gap: 0.5rem;
+    }
+    @media (min-width: 860px) {
+      body.view-rows .card {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "head foot"
+          "meta foot"
+          "block block"
+          "recap recap";
+        align-items: start;
+        gap: 0.42rem 0.9rem;
+      }
+      body.view-rows .card-head {
+        grid-area: head;
+        justify-content: flex-start;
+        align-items: center;
+      }
+      body.view-rows .card-head .badge { order: -1; }
+      body.view-rows .meta-row { grid-area: meta; }
+      body.view-rows .blocking-box { grid-area: block; }
+      body.view-rows .recap {
+        grid-area: recap;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.85rem;
+        padding-top: 0.2rem;
+      }
+      body.view-rows .card-foot {
+        grid-area: foot;
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
+        gap: 0.75rem;
+        justify-content: flex-end;
+      }
+    }
+
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -365,6 +429,10 @@
           <option value="24" selected>Last 24h</option>
           <option value="72">Last 3d</option>
         </select>
+        <div class="view-toggle" id="viewToggle" role="group" aria-label="Layout mode">
+          <button type="button" data-view="rows" aria-pressed="true">Rows</button>
+          <button type="button" data-view="cards" aria-pressed="false">Cards</button>
+        </div>
         <button id="refreshBtn" type="button">Refresh</button>
       </div>
     </div>
@@ -391,13 +459,26 @@
   </dialog>
 
   <script>
+    const VIEW_STORAGE_KEY = "whats_up_view_mode";
     const state = {
       stateFilter: "",
       hostFilter: "",
       recencyHours: 24,
+      viewMode: localStorage.getItem(VIEW_STORAGE_KEY) || "rows",
       board: null,
       drafts: {},
     };
+
+    function applyViewMode(mode) {
+      state.viewMode = mode === "cards" ? "cards" : "rows";
+      localStorage.setItem(VIEW_STORAGE_KEY, state.viewMode);
+      document.body.classList.toggle("view-rows", state.viewMode === "rows");
+      document.querySelectorAll("#viewToggle button").forEach((btn) => {
+        const active = btn.dataset.view === state.viewMode;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
 
     function relTime(iso) {
       if (!iso) return "unknown";
@@ -692,6 +773,11 @@
         btn.disabled = false;
       }
     });
+    document.querySelectorAll("#viewToggle button").forEach((btn) => {
+      btn.addEventListener("click", () => applyViewMode(btn.dataset.view));
+    });
+    applyViewMode(state.viewMode);
+
     document.getElementById("closeDialogBtn").addEventListener("click", () => {
       document.getElementById("detailDialog").close();
     });

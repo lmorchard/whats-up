@@ -113,6 +113,8 @@ def test_board_api_ack_and_degraded_sources(tmp_path: Path) -> None:
         html_resp = client.get("/")
         assert html_resp.status_code == 200
         assert "What's Up" in html_resp.text
+        assert "view-rows" in html_resp.text
+        assert "viewToggle" in html_resp.text
 
         board = client.get("/api/board").json()
         assert len(board["sessions"]) == 1
