@@ -115,6 +115,8 @@ def test_board_api_ack_and_degraded_sources(tmp_path: Path) -> None:
         assert "What's Up" in html_resp.text
         assert "view-rows" in html_resp.text
         assert "viewToggle" in html_resp.text
+        assert "whats_up_snoozed" in html_resp.text
+        assert "snooze-btn" in html_resp.text
 
         board = client.get("/api/board").json()
         assert len(board["sessions"]) == 1

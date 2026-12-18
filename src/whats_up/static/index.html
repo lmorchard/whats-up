@@ -224,8 +224,13 @@
     .card.state-working {
       border-color: rgba(73, 209, 124, 0.42);
     }
-    .card.at-rest, .card.state-idle, .card.state-closed {
-      opacity: 0.76;
+    .card.at-rest, .card.state-idle, .card.state-closed, .card.snoozed {
+      opacity: 0.72;
+    }
+    .card.snoozed {
+      border-style: dashed;
+      border-color: var(--border);
+      background: var(--surface);
     }
 
     .card-head {
@@ -248,6 +253,7 @@
     .badge-your_turn { background: var(--turn-bg); color: var(--turn); }
     .badge-working { background: var(--work-bg); color: var(--work); }
     .badge-at_rest { background: rgba(122, 155, 184, 0.16); color: var(--rest); }
+    .badge-snoozed { background: rgba(147, 161, 181, 0.14); color: var(--muted); }
     .badge-idle, .badge-closed { background: rgba(118, 131, 152, 0.16); color: var(--idle); }
 
     .card-title {
@@ -460,14 +466,67 @@
 
   <script>
     const VIEW_STORAGE_KEY = "whats_up_view_mode";
+    const SNOOZE_STORAGE_KEY = "whats_up_snoozed";
+
+    function loadSnoozedMap() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(SNOOZE_STORAGE_KEY) || "{}");
+        return raw && typeof raw === "object" ? raw : {};
+      } catch {
+        return {};
+      }
+    }
+
     const state = {
       stateFilter: "",
       hostFilter: "",
       recencyHours: 24,
       viewMode: localStorage.getItem(VIEW_STORAGE_KEY) || "rows",
+      snoozed: loadSnoozedMap(),
       board: null,
       drafts: {},
     };
+
+    function saveSnoozedMap() {
+      try {
+        localStorage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(state.snoozed));
+      } catch {}
+    }
+
+    function sessionSignature(s) {
+      return {
+        activity: s.last_activity_at || "",
+        state: s.attention_state || "",
+        promptFp: (s.blocking_prompt && s.blocking_prompt.fingerprint) || "",
+      };
+    }
+
+    function isSessionSnoozed(s) {
+      const entry = state.snoozed[s.session_key];
+      if (!entry) return false;
+      const sig = sessionSignature(s);
+      if (
+        entry.activity === sig.activity &&
+        entry.state === sig.state &&
+        entry.promptFp === sig.promptFp
+      ) {
+        return true;
+      }
+      // Something new happened in this session: wake automatically
+      delete state.snoozed[s.session_key];
+      saveSnoozedMap();
+      return false;
+    }
+
+    function toggleSnooze(s) {
+      if (isSessionSnoozed(s)) {
+        delete state.snoozed[s.session_key];
+      } else {
+        state.snoozed[s.session_key] = { ...sessionSignature(s), snoozedAt: Date.now() };
+      }
+      saveSnoozedMap();
+      if (state.board) renderBoard(state.board);
+    }
 
     function applyViewMode(mode) {
       state.viewMode = mode === "cards" ? "cards" : "rows";
@@ -498,7 +557,8 @@
         .replaceAll('"', "&quot;");
     }
 
-    function badgeLabel(s) {
+    function badgeLabel(s, snoozed) {
+      if (snoozed) return ["snoozed", "Snoozed"];
       if (s.at_rest) return ["at_rest", "At rest"];
       return ({
         needs_you: ["needs_you", "Needs you"],
@@ -510,9 +570,10 @@
     }
 
     function renderCard(s) {
-      const [badgeKey, badgeText] = badgeLabel(s);
+      const snoozed = isSessionSnoozed(s);
+      const [badgeKey, badgeText] = badgeLabel(s, snoozed);
       const card = document.createElement("article");
-      card.className = `card state-${s.attention_state} ${s.at_rest ? "at-rest" : ""}`;
+      card.className = `card state-${s.attention_state} ${s.at_rest ? "at-rest" : ""} ${snoozed ? "snoozed" : ""}`;
 
       const paneBadge = s.pane_id != null ? `<span class="tag">pane #${s.pane_id}</span>` : "";
       const branchBadge = s.branch ? `<span class="tag">${esc(s.branch)}</span>` : "";
@@ -553,6 +614,7 @@
       const recap = s.recap || {};
       const canAck = s.attention_state === "your_turn" || s.attention_state === "idle";
       const ackLabel = s.at_rest ? "Unrest" : "At rest";
+      const snoozeLabel = snoozed ? "Unsnooze" : "Snooze";
       const openHref = s.url ? `<a class="open-link" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : "";
 
       card.innerHTML = `
@@ -577,6 +639,7 @@
           <span>Active ${esc(relTime(s.last_activity_at))}</span>
           <div class="card-actions">
             ${openHref}
+            <button class="btn-sm snooze-btn" type="button" title="Push to end of list until new activity">${snoozeLabel}</button>
             ${canAck ? `<button class="btn-sm ack-btn" type="button">${ackLabel}</button>` : ""}
             <button class="btn-sm detail-btn" type="button">Context</button>
           </div>
@@ -639,6 +702,8 @@
         });
         card.querySelector(".dismiss-btn").addEventListener("click", () => sendReply("dismiss", ""));
       }
+
+      card.querySelector(".snooze-btn").addEventListener("click", () => toggleSnooze(s));
 
       const ackBtn = card.querySelector(".ack-btn");
       if (ackBtn) {
@@ -719,16 +784,20 @@
 
       const sessions = board.sessions || [];
       const active = [];
+      const snoozedList = [];
       const quiet = [];
       for (const s of sessions) {
+        const snoozed = isSessionSnoozed(s);
         if (!state.stateFilter && (s.at_rest || s.attention_state === "idle" || s.attention_state === "closed")) {
           quiet.push(s);
+        } else if (snoozed) {
+          snoozedList.push(s);
         } else {
           active.push(s);
         }
       }
 
-      for (const s of active) activeGrid.appendChild(renderCard(s));
+      for (const s of [...active, ...snoozedList]) activeGrid.appendChild(renderCard(s));
       for (const s of quiet) quietGrid.appendChild(renderCard(s));
 
       if (quiet.length) {
