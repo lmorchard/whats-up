@@ -18,6 +18,7 @@ from .collectors.decafclaw import collect_decafclaw
 from .collectors.portia import collect_portia
 from .collectors.scavenger import collect_all_scavenger
 from .config import Settings
+from .executor import execute_wideboi_reply
 from .models import AttentionState, utc_now_iso
 from .store import WhatsUpStore
 from .summarizer import RecapEngine
@@ -29,6 +30,12 @@ STATIC_DIR = Path(__file__).with_name("static")
 
 class AckRequest(BaseModel):
     acknowledged: bool = True
+
+
+class ReplyRequest(BaseModel):
+    expected_fingerprint: str
+    kind: str
+    value: str = ""
 
 
 class Coordinator:
@@ -218,6 +225,30 @@ def create_app(
             raise HTTPException(status_code=404, detail="session not found")
         coordinator.broadcast("board_updated", {"session_key": session_key})
         return JSONResponse(updated.to_api_dict())
+
+    @app.post("/api/sessions/{session_key:path}/reply")
+    async def reply_session(session_key: str, body: ReplyRequest) -> JSONResponse:
+        ses = db.get_session(session_key)
+        if not ses:
+            raise HTTPException(status_code=404, detail="session not found")
+        if ses.host != "portia" or ses.pane_id is None:
+            raise HTTPException(
+                status_code=501,
+                detail="Quick replies are only supported for live wideboi panes on portia",
+            )
+        status_code, result = await execute_wideboi_reply(
+            settings=cfg,
+            store=db,
+            pane_id=ses.pane_id,
+            expected_fingerprint=body.expected_fingerprint,
+            kind=body.kind,
+            value=body.value,
+        )
+        if result.get("applied") and not result.get("duplicate"):
+            asyncio.create_task(coordinator.poll_once())
+        elif status_code == 409:
+            asyncio.create_task(coordinator.poll_once())
+        return JSONResponse(result, status_code=status_code)
 
     @app.post("/api/refresh")
     async def refresh_now() -> JSONResponse:

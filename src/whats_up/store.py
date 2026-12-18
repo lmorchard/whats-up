@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS source_statuses (
     error_message TEXT NOT NULL DEFAULT '',
     session_count INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS answer_ledger (
+    ask_key TEXT PRIMARY KEY,
+    result_json TEXT NOT NULL,
+    recorded_at REAL NOT NULL
+);
 """
 
 
@@ -379,3 +385,39 @@ class WhatsUpStore:
                 )
                 self._conn.commit()
             return len(to_delete)
+
+    def get_ledger_entry(
+        self, ask_key: str, *, retain_seconds: float = 24 * 3600
+    ) -> dict | None:
+        import time
+
+        cutoff = time.time() - retain_seconds
+        with self._lock:
+            self._conn.execute("DELETE FROM answer_ledger WHERE recorded_at < ?", (cutoff,))
+            row = self._conn.execute(
+                "SELECT result_json FROM answer_ledger WHERE ask_key = ?", (ask_key,)
+            ).fetchone()
+            self._conn.commit()
+            return json.loads(row["result_json"]) if row else None
+
+    def record_ledger_entry(
+        self, ask_key: str, result: dict, *, retain_seconds: float = 24 * 3600
+    ) -> dict:
+        import time
+
+        now = time.time()
+        cutoff = now - retain_seconds
+        with self._lock:
+            self._conn.execute("DELETE FROM answer_ledger WHERE recorded_at < ?", (cutoff,))
+            existing = self._conn.execute(
+                "SELECT result_json FROM answer_ledger WHERE ask_key = ?", (ask_key,)
+            ).fetchone()
+            if existing:
+                self._conn.commit()
+                return json.loads(existing["result_json"])
+            self._conn.execute(
+                "INSERT INTO answer_ledger (ask_key, result_json, recorded_at) VALUES (?, ?, ?)",
+                (ask_key, json.dumps(result), now),
+            )
+            self._conn.commit()
+            return dict(result)

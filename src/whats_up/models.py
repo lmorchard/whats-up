@@ -162,6 +162,7 @@ class SessionRecord:
             "last_activity_at": self.last_activity_at,
             "acknowledged_at": self.acknowledged_at,
             "first_seen_at": self.first_seen_at,
+            "url": self.raw_meta.get("session_url", ""),
             "recap": self.recap.to_dict(),
             "meta": self.raw_meta,
         }

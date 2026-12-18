@@ -122,6 +122,7 @@ def build_sessions_from_probe(
     payload: dict[str, Any],
     *,
     host_label: str = "portia",
+    wideboi_url: str = "",
     idle_after_minutes: int = 240,
     now: datetime | None = None,
 ) -> list[SessionRecord]:
@@ -296,6 +297,9 @@ def build_sessions_from_probe(
         ]
         native_id = (t_match.get("session_id") if t_match else "") or f"pane-{pane_id}"
 
+        wb_base = wideboi_url.rstrip("/")
+        session_url = f"{wb_base}/?pane={pane_id}" if wb_base else ""
+
         sessions.append(
             SessionRecord(
                 session_key=f"{host_label}:{harness}:pane-{pane_id}",
@@ -321,6 +325,7 @@ def build_sessions_from_probe(
                     "dirty_files": git_info.get("dirty_files", 0),
                     "last_commit": git_info.get("last_commit", ""),
                     "suggestion_text": cls.suggestion_text,
+                    "session_url": session_url,
                 },
             )
         )
@@ -508,7 +513,9 @@ async def collect_portia(settings: Settings) -> CollectionResult:
         )
 
     wb_info = payload.get("wideboi", {})
-    sessions = build_sessions_from_probe(payload, host_label="portia")
+    sessions = build_sessions_from_probe(
+        payload, host_label="portia", wideboi_url=settings.portia_wideboi_url
+    )
     degraded_msg = ""
     status_val = "ok"
     if not wb_info.get("available"):

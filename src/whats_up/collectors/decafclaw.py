@@ -28,6 +28,7 @@ def build_sessions_from_decafclaw(
     payload: dict[str, Any],
     *,
     host_label: str = "decafclaw",
+    public_url: str = "",
     idle_after_minutes: int = 240,
     now: datetime | None = None,
 ) -> list[SessionRecord]:
@@ -83,6 +84,9 @@ def build_sessions_from_decafclaw(
             ]
         )
 
+        base_url = public_url.rstrip("/")
+        session_url = f"{base_url}/?conv={conv_id}" if base_url else ""
+
         sessions.append(
             SessionRecord(
                 session_key=f"{host_label}:decafclaw:{conv_id}",
@@ -102,6 +106,7 @@ def build_sessions_from_decafclaw(
                     "user_id": conv.get("user_id", ""),
                     "agent_profile": profile,
                     "pending_tools": pending_tools,
+                    "session_url": session_url,
                 },
             )
         )
@@ -223,7 +228,9 @@ async def collect_decafclaw(settings: Settings) -> CollectionResult:
             mark_missing_closed=False,
         )
 
-    sessions = build_sessions_from_decafclaw(payload)
+    sessions = build_sessions_from_decafclaw(
+        payload, public_url=settings.decafclaw_public_url
+    )
     return CollectionResult(
         status=SourceStatus(
             source_name="decafclaw",

@@ -219,6 +219,52 @@
       margin: 0.35rem 0 0;
       padding-left: 1.1rem;
     }
+    .reply-options {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      margin-top: 0.5rem;
+    }
+    .reply-opt-btn {
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid rgba(255, 107, 74, 0.45);
+      border-radius: 7px;
+      padding: 0.42rem 0.65rem;
+      font-size: 0.84rem;
+    }
+    .reply-opt-btn:hover { border-color: var(--needs); background: rgba(255, 107, 74, 0.16); }
+    .reply-form {
+      display: flex;
+      gap: 0.35rem;
+      margin-top: 0.45rem;
+    }
+    .reply-input {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 0.38rem 0.55rem;
+      font-size: 0.84rem;
+      font-family: inherit;
+    }
+    .reply-status {
+      margin-top: 0.38rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .open-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.78rem;
+      padding: 0.22rem 0.45rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-2);
+    }
+    .open-link:hover { border-color: var(--accent); }
 
     .recap {
       display: flex;
@@ -350,6 +396,7 @@
       hostFilter: "",
       recencyHours: 24,
       board: null,
+      drafts: {},
     };
 
     function relTime(iso) {
@@ -391,21 +438,41 @@
       const projBadge = s.project ? `<span class="tag">${esc(s.project)}</span>` : "";
 
       let blockingHtml = "";
+      const canReply = s.host === "portia" && s.pane_id != null && s.blocking_prompt && s.blocking_prompt.fingerprint;
       if (s.blocking_prompt) {
-        const opts = (s.blocking_prompt.options || [])
-          .map((o) => `<li>${esc(o)}</li>`)
-          .join("");
-        blockingHtml = `
-          <div class="blocking-box">
-            <strong>${esc(s.blocking_prompt.kind)}:</strong> ${esc(s.blocking_prompt.question)}
-            ${opts ? `<ul>${opts}</ul>` : ""}
-          </div>
-        `;
+        if (canReply) {
+          const optBtns = (s.blocking_prompt.options || [])
+            .map((o, idx) => `<button type="button" class="reply-opt-btn" data-opt="${idx + 1}">${esc(o)}</button>`)
+            .join("");
+          blockingHtml = `
+            <div class="blocking-box">
+              <strong>${esc(s.blocking_prompt.kind)}:</strong> ${esc(s.blocking_prompt.question)}
+              ${optBtns ? `<div class="reply-options">${optBtns}</div>` : ""}
+              <form class="reply-form">
+                <input class="reply-input" type="text" placeholder="Type reply…" value="${esc(state.drafts[s.session_key] || "")}" />
+                <button type="submit" class="btn-sm">Send</button>
+                <button type="button" class="btn-sm dismiss-btn" title="Send Esc">Esc</button>
+              </form>
+              <div class="reply-status"></div>
+            </div>
+          `;
+        } else {
+          const opts = (s.blocking_prompt.options || [])
+            .map((o) => `<li>${esc(o)}</li>`)
+            .join("");
+          blockingHtml = `
+            <div class="blocking-box">
+              <strong>${esc(s.blocking_prompt.kind)}:</strong> ${esc(s.blocking_prompt.question)}
+              ${opts ? `<ul>${opts}</ul>` : ""}
+            </div>
+          `;
+        }
       }
 
       const recap = s.recap || {};
       const canAck = s.attention_state === "your_turn" || s.attention_state === "idle";
       const ackLabel = s.at_rest ? "Unrest" : "At rest";
+      const openHref = s.url ? `<a class="open-link" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : "";
 
       card.innerHTML = `
         <div class="card-head">
@@ -428,11 +495,69 @@
         <div class="card-foot">
           <span>Active ${esc(relTime(s.last_activity_at))}</span>
           <div class="card-actions">
+            ${openHref}
             ${canAck ? `<button class="btn-sm ack-btn" type="button">${ackLabel}</button>` : ""}
             <button class="btn-sm detail-btn" type="button">Context</button>
           </div>
         </div>
       `;
+
+      if (canReply) {
+        const statusEl = card.querySelector(".reply-status");
+        const inputEl = card.querySelector(".reply-input");
+        inputEl.dataset.sessionKey = s.session_key;
+        inputEl.addEventListener("input", () => {
+          state.drafts[s.session_key] = inputEl.value;
+        });
+
+        async function sendReply(kind, value) {
+          const allBtns = card.querySelectorAll(".blocking-box button");
+          allBtns.forEach((b) => { b.disabled = true; });
+          statusEl.textContent = "Verifying & sending…";
+          try {
+            const resp = await fetch(`api/sessions/${encodeURIComponent(s.session_key)}/reply`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                expected_fingerprint: s.blocking_prompt.fingerprint,
+                kind,
+                value,
+              }),
+            });
+            const data = await resp.json();
+            if (resp.status === 409) {
+              statusEl.textContent = "Prompt changed on screen — refreshed board.";
+              await loadBoard();
+              return;
+            }
+            if (!resp.ok) {
+              statusEl.textContent = data.error || data.detail || `Error (${resp.status})`;
+              allBtns.forEach((b) => { b.disabled = false; });
+              return;
+            }
+            if (data.applied) {
+              delete state.drafts[s.session_key];
+              statusEl.textContent = data.duplicate ? "Already applied ✓" : "Applied ✓";
+              setTimeout(loadBoard, 350);
+            } else {
+              statusEl.textContent = "Keystrokes sent, but prompt is still visible.";
+              allBtns.forEach((b) => { b.disabled = false; });
+            }
+          } catch (err) {
+            statusEl.textContent = `Request failed: ${err}`;
+            allBtns.forEach((b) => { b.disabled = false; });
+          }
+        }
+
+        card.querySelectorAll(".reply-opt-btn").forEach((btn) => {
+          btn.addEventListener("click", () => sendReply("option", btn.dataset.opt));
+        });
+        card.querySelector(".reply-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          if (inputEl.value.trim()) sendReply("text", inputEl.value.trim());
+        });
+        card.querySelector(".dismiss-btn").addEventListener("click", () => sendReply("dismiss", ""));
+      }
 
       const ackBtn = card.querySelector(".ack-btn");
       if (ackBtn) {
@@ -536,6 +661,10 @@
     }
 
     async function loadBoard() {
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.classList && activeEl.classList.contains("reply-input")) {
+        return; // Never clobber an in-progress reply while typing
+      }
       const params = new URLSearchParams();
       params.set("recency_hours", String(state.recencyHours));
       if (state.hostFilter) params.set("host", state.hostFilter);

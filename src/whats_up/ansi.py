@@ -61,7 +61,33 @@ def strip_sgr(text: str) -> str:
 
 
 def unbox(line: str) -> str:
-    return strip_sgr(line).strip().strip("│╭╮╰╯─").strip()
+    return strip_sgr(line).strip().strip("│╭╮╰╯┌┐└┘─").strip()
+
+
+_SPINNER_PREFIX = re.compile(r"^[\u2800-\u28ff]\s*")
+_COUNTER = re.compile(
+    r"[↓↑]\s*[\d.,]+\s*k?\s*(?:tokens?|cr)?|\b[\d.,]+\s*(?:tokens?|cr)\b",
+    re.IGNORECASE,
+)
+_ELAPSED = re.compile(r"\b\d+[hms](?:\s*\d+[ms])*\b")
+_PERCENT = re.compile(r"\b\d{1,3}\s?%")
+
+
+def normalize_prompt_text(text: str) -> str:
+    """Reduce prompt text to stable content for fingerprinting.
+
+    Strips ANSI, spinner glyphs, elapsed timers, token counters, and
+    percentages so a screen redraw does not invalidate a live fingerprint.
+    """
+    text = strip_sgr(text)
+    text = _SPINNER_PREFIX.sub("", text)
+    text = _COUNTER.sub("", text)
+    text = _ELAPSED.sub("", text)
+    text = _PERCENT.sub("", text)
+    text = re.sub(r"\(\s*[·,\s]*\)", " ", text)
+    text = re.sub(r"\s*·\s*", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip(" │╭╮╰╯┌┐└┘─·()").strip()
 
 
 def faint_spans(line: str) -> list[str]:
@@ -93,7 +119,16 @@ def faint_spans(line: str) -> list[str]:
 
 
 def prompt_fingerprint(question: str, options: list[str]) -> str:
-    payload = "\n".join([question.strip(), *[o.strip() for o in options]])
+    import json
+
+    payload = json.dumps(
+        {
+            "q": normalize_prompt_text(question),
+            "opts": [normalize_prompt_text(o) for o in options],
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
