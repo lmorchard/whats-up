@@ -1,0 +1,25 @@
+services:
+  whats-up:
+    build: .
+    container_name: whats-up
+    restart: unless-stopped
+    network_mode: host
+    user: "1000:1000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOME: "/home/lmorchard"
+      WHATSUP_HOST: "0.0.0.0"
+      WHATSUP_PORT: "8540"
+      WHATSUP_DB_PATH: "/data/whatsup.db"
+      WHATSUP_RECENCY_HOURS: "24"
+      WHATSUP_POLL_INTERVAL_SEC: "15"
+      WHATSUP_PORTIA_HOST: "lmorchard@portia"
+      WHATSUP_DECAFCLAW_HOST: "lmorchard@decafclaw"
+      WHATSUP_SCAVENGER_HOSTS: "mandelbrot3=scavenger@mandelbrot3,underberg=scavenger@underberg"
+      WHATSUP_LLM_BASE_URL: "http://synobian:4100/api/v1"
+      WHATSUP_LLM_MODEL: "google/gemini-3.8-flash"
+    volumes:
+      - ./data:/data
+      - /home/lmorchard/.ssh:/home/lmorchard/.ssh:ro

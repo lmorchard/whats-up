@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>What's Up — Agent Board</title>
+  <style>
+    :root {
+      --bg: #0f1217;
+      --surface: #171c24;
+      --surface-2: #1e2530;
+      --border: #2a3342;
+      --text: #e7ecf3;
+      --muted: #93a1b5;
+      --needs: #ff6b4a;
+      --needs-bg: rgba(255, 107, 74, 0.14);
+      --turn: #f5b942;
+      --turn-bg: rgba(245, 185, 66, 0.13);
+      --work: #49d17c;
+      --work-bg: rgba(73, 209, 124, 0.12);
+      --rest: #7a9bb8;
+      --idle: #768398;
+      --err: #ff5c6c;
+      --accent: #6aa9ff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(15, 18, 23, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 0.75rem 1rem;
+    }
+
+    .top-row {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: var(--work);
+      display: inline-block;
+    }
+    .live-dot.offline { background: var(--err); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    select, button {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.42rem 0.68rem;
+      font-size: 0.85rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button:disabled { opacity: 0.6; cursor: wait; }
+
+    .summary-strip {
+      max-width: 1200px;
+      margin: 0.6rem auto 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+      font-size: 0.82rem;
+    }
+
+    .pill {
+      padding: 0.22rem 0.6rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      user-select: none;
+    }
+    .pill.active { border-color: var(--accent); background: rgba(106, 169, 255, 0.16); }
+    .pill.needs { color: var(--needs); border-color: rgba(255, 107, 74, 0.4); }
+    .pill.turn { color: var(--turn); border-color: rgba(245, 185, 66, 0.4); }
+    .pill.work { color: var(--work); border-color: rgba(73, 209, 124, 0.4); }
+
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .degraded-banner {
+      background: rgba(255, 92, 108, 0.12);
+      border: 1px solid rgba(255, 92, 108, 0.45);
+      border-radius: 10px;
+      padding: 0.65rem 0.9rem;
+      font-size: 0.86rem;
+      color: #ffd5da;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.9rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .card.state-needs_you {
+      border-color: var(--needs);
+      background: linear-gradient(180deg, var(--needs-bg), var(--surface) 48%);
+    }
+    .card.state-your_turn:not(.at-rest) {
+      border-color: rgba(245, 185, 66, 0.55);
+    }
+    .card.state-working {
+      border-color: rgba(73, 209, 124, 0.42);
+    }
+    .card.at-rest, .card.state-idle, .card.state-closed {
+      opacity: 0.76;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.5rem;
+    }
+
+    .badge {
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 0.18rem 0.5rem;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    .badge-needs_you { background: var(--needs-bg); color: var(--needs); }
+    .badge-your_turn { background: var(--turn-bg); color: var(--turn); }
+    .badge-working { background: var(--work-bg); color: var(--work); }
+    .badge-at_rest { background: rgba(122, 155, 184, 0.16); color: var(--rest); }
+    .badge-idle, .badge-closed { background: rgba(118, 131, 152, 0.16); color: var(--idle); }
+
+    .card-title {
+      font-weight: 650;
+      font-size: 1rem;
+      color: var(--text);
+      margin: 0;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.6rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .tag {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 0.1rem 0.42rem;
+      border-radius: 5px;
+    }
+
+    .blocking-box {
+      background: rgba(255, 107, 74, 0.1);
+      border: 1px solid rgba(255, 107, 74, 0.45);
+      border-radius: 8px;
+      padding: 0.6rem 0.75rem;
+      font-size: 0.86rem;
+    }
+    .blocking-box ul {
+      margin: 0.35rem 0 0;
+      padding-left: 1.1rem;
+    }
+
+    .recap {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      font-size: 0.88rem;
+    }
+    .recap-item strong {
+      display: block;
+      font-size: 0.73rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 0.1rem;
+    }
+
+    .card-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: auto;
+      padding-top: 0.4rem;
+      border-top: 1px solid rgba(42, 51, 66, 0.6);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .card-actions {
+      display: flex;
+      gap: 0.4rem;
+    }
+    .btn-sm {
+      padding: 0.24rem 0.55rem;
+      font-size: 0.76rem;
+      border-radius: 6px;
+    }
+
+    details.quiet-section {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.6rem 0.85rem;
+      background: rgba(23, 28, 36, 0.65);
+    }
+    details.quiet-section summary {
+      cursor: pointer;
+      font-size: 0.88rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    details.quiet-section .grid { margin-top: 0.75rem; }
+
+    dialog {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 720px;
+      width: calc(100% - 2rem);
+      padding: 1rem 1.15rem;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+    pre {
+      background: #0b0e12;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      max-height: 52vh;
+    }
+
+    .empty {
+      text-align: center;
+      padding: 2.5rem 1rem;
+      color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+    }
+
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+      header { padding: 0.65rem 0.75rem; }
+      main { padding: 0.75rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="top-row">
+      <h1><span class="live-dot" id="liveDot"></span> What's Up</h1>
+      <div class="controls">
+        <select id="hostFilter" aria-label="Filter by host"><option value="">All hosts</option></select>
+        <select id="recencySelect" aria-label="Recency window">
+          <option value="4">Last 4h</option>
+          <option value="12">Last 12h</option>
+          <option value="24" selected>Last 24h</option>
+          <option value="72">Last 3d</option>
+        </select>
+        <button id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </div>
+    <div class="summary-strip" id="summaryStrip"></div>
+  </header>
+
+  <main>
+    <div id="degradedContainer"></div>
+    <section id="activeGrid" class="grid"></section>
+    <details id="quietSection" class="quiet-section" hidden>
+      <summary id="quietSummary"></summary>
+      <div id="quietGrid" class="grid"></div>
+    </details>
+    <div id="emptyState" class="empty" hidden>No active or recent agent sessions in this window.</div>
+  </main>
+
+  <dialog id="detailDialog">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+      <h2 id="detailTitle" style="margin:0;font-size:1.05rem;"></h2>
+      <button type="button" id="closeDialogBtn">Close</button>
+    </div>
+    <p id="detailMeta" style="color:var(--muted);font-size:0.8rem;font-family:var(--mono);"></p>
+    <pre id="detailContext"></pre>
+  </dialog>
+
+  <script>
+    const state = {
+      stateFilter: "",
+      hostFilter: "",
+      recencyHours: 24,
+      board: null,
+    };
+
+    function relTime(iso) {
+      if (!iso) return "unknown";
+      const sec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+      if (Number.isNaN(sec)) return iso;
+      if (sec < 60) return `${sec}s ago`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+      if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+      return `${Math.floor(sec / 86400)}d ago`;
+    }
+
+    function esc(s) {
+      return String(s ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function badgeLabel(s) {
+      if (s.at_rest) return ["at_rest", "At rest"];
+      return ({
+        needs_you: ["needs_you", "Needs you"],
+        your_turn: ["your_turn", "Your turn"],
+        working: ["working", "Working"],
+        idle: ["idle", "Idle"],
+        closed: ["closed", "Closed"],
+      }[s.attention_state] || ["idle", s.attention_state]);
+    }
+
+    function renderCard(s) {
+      const [badgeKey, badgeText] = badgeLabel(s);
+      const card = document.createElement("article");
+      card.className = `card state-${s.attention_state} ${s.at_rest ? "at-rest" : ""}`;
+
+      const paneBadge = s.pane_id != null ? `<span class="tag">pane #${s.pane_id}</span>` : "";
+      const branchBadge = s.branch ? `<span class="tag">${esc(s.branch)}</span>` : "";
+      const projBadge = s.project ? `<span class="tag">${esc(s.project)}</span>` : "";
+
+      let blockingHtml = "";
+      if (s.blocking_prompt) {
+        const opts = (s.blocking_prompt.options || [])
+          .map((o) => `<li>${esc(o)}</li>`)
+          .join("");
+        blockingHtml = `
+          <div class="blocking-box">
+            <strong>${esc(s.blocking_prompt.kind)}:</strong> ${esc(s.blocking_prompt.question)}
+            ${opts ? `<ul>${opts}</ul>` : ""}
+          </div>
+        `;
+      }
+
+      const recap = s.recap || {};
+      const canAck = s.attention_state === "your_turn" || s.attention_state === "idle";
+      const ackLabel = s.at_rest ? "Unrest" : "At rest";
+
+      card.innerHTML = `
+        <div class="card-head">
+          <h2 class="card-title">${esc(s.title)}</h2>
+          <span class="badge badge-${badgeKey}">${esc(badgeText)}</span>
+        </div>
+        <div class="meta-row">
+          <span class="tag">${esc(s.host)}</span>
+          <span class="tag">${esc(s.harness)}</span>
+          ${projBadge}
+          ${branchBadge}
+          ${paneBadge}
+        </div>
+        ${blockingHtml}
+        <div class="recap">
+          <div class="recap-item"><strong>Tasked with</strong>${esc(recap.intent || "—")}</div>
+          <div class="recap-item"><strong>Where it's at</strong>${esc(recap.progress || "—")}</div>
+          <div class="recap-item"><strong>What's next</strong>${esc(recap.next_steps || "—")}</div>
+        </div>
+        <div class="card-foot">
+          <span>Active ${esc(relTime(s.last_activity_at))}</span>
+          <div class="card-actions">
+            ${canAck ? `<button class="btn-sm ack-btn" type="button">${ackLabel}</button>` : ""}
+            <button class="btn-sm detail-btn" type="button">Context</button>
+          </div>
+        </div>
+      `;
+
+      const ackBtn = card.querySelector(".ack-btn");
+      if (ackBtn) {
+        ackBtn.addEventListener("click", async () => {
+          await fetch(`api/sessions/${encodeURIComponent(s.session_key)}/ack`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ acknowledged: !s.at_rest }),
+          });
+          await loadBoard();
+        });
+      }
+
+      card.querySelector(".detail-btn").addEventListener("click", () => openDetail(s.session_key));
+      return card;
+    }
+
+    async function openDetail(sessionKey) {
+      const resp = await fetch(`api/sessions/${encodeURIComponent(sessionKey)}`);
+      if (!resp.ok) return;
+      const d = await resp.json();
+      document.getElementById("detailTitle").textContent = d.title;
+      document.getElementById("detailMeta").textContent =
+        `${d.host} · ${d.harness} · ${d.cwd || d.native_id} · ${d.last_activity_at}`;
+      document.getElementById("detailContext").textContent = d.condensed_context || "(no context)";
+      document.getElementById("detailDialog").showModal();
+    }
+
+    function renderBoard(board) {
+      state.board = board;
+
+      // Host selector
+      const hostSel = document.getElementById("hostFilter");
+      const currentHost = state.hostFilter;
+      hostSel.innerHTML = `<option value="">All hosts</option>` +
+        (board.hosts || []).map((h) => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
+      hostSel.value = currentHost;
+
+      // Summary pills
+      const c = board.counts || {};
+      const pills = [
+        ["", `All (${(board.sessions || []).length})`, ""],
+        ["needs_you", `Needs you (${c.needs_you || 0})`, "needs"],
+        ["your_turn", `Your turn (${c.your_turn || 0})`, "turn"],
+        ["working", `Working (${c.working || 0})`, "work"],
+      ];
+      const strip = document.getElementById("summaryStrip");
+      strip.innerHTML = "";
+      for (const [val, label, cls] of pills) {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = `pill ${cls} ${state.stateFilter === val ? "active" : ""}`;
+        el.textContent = label;
+        el.addEventListener("click", () => {
+          state.stateFilter = val;
+          loadBoard();
+        });
+        strip.appendChild(el);
+      }
+
+      // Degraded hosts banner
+      const degraded = (board.sources || []).filter((src) => src.status !== "ok");
+      const degBox = document.getElementById("degradedContainer");
+      if (degraded.length) {
+        degBox.innerHTML = degraded
+          .map((d) => `<div class="degraded-banner"><strong>${esc(d.source_name)} (${esc(d.status)}):</strong> ${esc(d.error_message || "unreachable")} ${d.last_ok_at ? `(last ok ${esc(relTime(d.last_ok_at))})` : ""}</div>`)
+          .join("");
+      } else {
+        degBox.innerHTML = "";
+      }
+
+      const activeGrid = document.getElementById("activeGrid");
+      const quietGrid = document.getElementById("quietGrid");
+      const quietSection = document.getElementById("quietSection");
+      const emptyState = document.getElementById("emptyState");
+      activeGrid.innerHTML = "";
+      quietGrid.innerHTML = "";
+
+      const sessions = board.sessions || [];
+      const active = [];
+      const quiet = [];
+      for (const s of sessions) {
+        if (!state.stateFilter && (s.at_rest || s.attention_state === "idle" || s.attention_state === "closed")) {
+          quiet.push(s);
+        } else {
+          active.push(s);
+        }
+      }
+
+      for (const s of active) activeGrid.appendChild(renderCard(s));
+      for (const s of quiet) quietGrid.appendChild(renderCard(s));
+
+      if (quiet.length) {
+        quietSection.hidden = false;
+        document.getElementById("quietSummary").textContent = `Quiet / At rest / Closed (${quiet.length})`;
+      } else {
+        quietSection.hidden = true;
+      }
+
+      emptyState.hidden = sessions.length > 0;
+    }
+
+    async function loadBoard() {
+      const params = new URLSearchParams();
+      params.set("recency_hours", String(state.recencyHours));
+      if (state.hostFilter) params.set("host", state.hostFilter);
+      if (state.stateFilter) params.set("state", state.stateFilter);
+      const resp = await fetch(`api/board?${params.toString()}`);
+      if (!resp.ok) return;
+      renderBoard(await resp.json());
+    }
+
+    document.getElementById("hostFilter").addEventListener("change", (e) => {
+      state.hostFilter = e.target.value;
+      loadBoard();
+    });
+    document.getElementById("recencySelect").addEventListener("change", (e) => {
+      state.recencyHours = Number(e.target.value);
+      loadBoard();
+    });
+    document.getElementById("refreshBtn").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await fetch("api/refresh", { method: "POST" });
+        await loadBoard();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("closeDialogBtn").addEventListener("click", () => {
+      document.getElementById("detailDialog").close();
+    });
+
+    const dot = document.getElementById("liveDot");
+    const evtSource = new EventSource("api/events");
+    evtSource.onopen = () => dot.classList.remove("offline");
+    evtSource.onerror = () => dot.classList.add("offline");
+    evtSource.addEventListener("board_updated", () => loadBoard());
+
+    loadBoard();
+    setInterval(loadBoard, 30000);
+  </script>
+</body>
+</html>
