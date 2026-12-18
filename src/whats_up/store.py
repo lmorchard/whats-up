@@ -208,6 +208,17 @@ class WhatsUpStore:
                             (AttentionState.CLOSED.value, key),
                         )
 
+            # Drop stale closed standalone duplicates when a live pane claims the same native_id
+            for s in sessions:
+                if s.native_id and not s.native_id.startswith("pane-"):
+                    self._conn.execute(
+                        """
+                        DELETE FROM sessions
+                        WHERE source_name = ? AND native_id = ? AND session_key != ? AND attention_state = ?
+                        """,
+                        (source_name, s.native_id, s.session_key, AttentionState.CLOSED.value),
+                    )
+
             self._conn.commit()
             updated = self._conn.execute(
                 "SELECT * FROM sessions WHERE source_name = ?", (source_name,)
