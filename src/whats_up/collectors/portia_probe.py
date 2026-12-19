@@ -93,6 +93,94 @@ def find_wideboi(explicit: str = "") -> Optional[str]:
     return None
 
 
+def _parse_wideboi_toml(path: Path) -> Dict[str, Any]:
+    """Minimal stdlib reader for top-level keys in .wideboi.toml (Python 3.9+)."""
+    if not path.is_file():
+        return {}
+    out: Dict[str, Any] = {}
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if line.startswith("["):
+                break  # Stop at first section table ([[startup]], etc.)
+            if "=" not in line:
+                continue
+            key, val = [x.strip() for x in line.split("=", 1)]
+            if (val.startswith('"') and val.endswith('"')) or (
+                val.startswith("'") and val.endswith("'")
+            ):
+                out[key] = val[1:-1]
+            elif val.lower() == "true":
+                out[key] = True
+            elif val.lower() == "false":
+                out[key] = False
+    except Exception:
+        return {}
+    return out
+
+
+def discover_wideboi_web(
+    wideboi_bin: Optional[str],
+    active_sock: Optional[str],
+    server_args: str = "",
+    server_cwd: str = "",
+) -> Dict[str, Any]:
+    """Discover wideboi web port, TLS flag, and auth token from config/log/args."""
+    cfg: Dict[str, Any] = {}
+    candidates = [
+        Path.home() / ".wideboi.toml",
+        Path(server_cwd) / ".wideboi.toml" if server_cwd else None,
+        Path(wideboi_bin).resolve().parent.parent / ".wideboi.toml" if wideboi_bin else None,
+    ]
+    for cand in candidates:
+        if cand and cand.is_file():
+            cfg = _parse_wideboi_toml(cand)
+            if cfg:
+                break
+
+    port: Optional[int] = None
+    tls: bool = bool(cfg.get("tls", True)) and not bool(cfg.get("disable_tls", False))
+    token: str = str(cfg.get("websocket_token", "") or "")
+
+    ws_addr = str(cfg.get("websocket", "") or "")
+    if ":" in ws_addr:
+        try:
+            port = int(ws_addr.rsplit(":", 1)[1])
+        except ValueError:
+            pass
+
+    # Active server log next to socket is authoritative for live port & tls
+    if active_sock:
+        log_path = Path(active_sock).with_suffix(".server.log")
+        if log_path.is_file():
+            try:
+                tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+                for line in tail:
+                    m_addr = re.search(r"\baddr=\S*:(\d+)\b", line)
+                    if m_addr:
+                        port = int(m_addr.group(1))
+                    m_tls = re.search(r"\btls=(true|false)\b", line)
+                    if m_tls:
+                        tls = m_tls.group(1) == "true"
+            except Exception:
+                pass
+
+    # CLI flags on live server process override config
+    if server_args:
+        m_ws = re.search(r"--websocket(?:=|\s+)\S*:(\d+)", server_args)
+        if m_ws:
+            port = int(m_ws.group(1))
+        m_tok = re.search(r"--websocket-token(?:=|\s+)(\S+)", server_args)
+        if m_tok:
+            token = m_tok.group(1)
+
+    if port is None:
+        return {}
+    return {"port": port, "tls": tls, "token": token}
+
+
 def probe_wideboi(wideboi_bin: Optional[str], session: str = "") -> Dict[str, Any]:
     if not wideboi_bin:
         return {"available": False, "error": "wideboi binary not found", "panes": []}
@@ -102,13 +190,20 @@ def probe_wideboi(wideboi_bin: Optional[str], session: str = "") -> Dict[str, An
         base += ["-L", session]
 
     cmd_env: Optional[Dict[str, str]] = None
+    active_sock: Optional[str] = None
     rc, out, err = run_cmd(base + ["status"], timeout=10.0)
-    if rc != 0 and not session:
+    if rc == 0:
+        sock_name = f"{session or 'default'}.sock"
+        for s in discover_wideboi_socks():
+            if os.path.basename(s) == sock_name:
+                active_sock = s
+                break
+    elif not session:
         for sock in discover_wideboi_socks():
             cand_env = {**os.environ, "WIDEBOI_SOCK": sock}
             cand_rc, cand_out, cand_err = run_cmd(base + ["status"], timeout=10.0, env=cand_env)
             if cand_rc == 0:
-                rc, out, err, cmd_env = cand_rc, cand_out, cand_err, cand_env
+                rc, out, err, cmd_env, active_sock = cand_rc, cand_out, cand_err, cand_env, sock
                 break
 
     if rc != 0:
@@ -154,7 +249,24 @@ def probe_wideboi(wideboi_bin: Optional[str], session: str = "") -> Dict[str, An
             }
         )
 
-    return {"available": True, "error": "", "panes": panes}
+    # Grab wideboi server args/cwd if running
+    server_args = ""
+    server_cwd = ""
+    ps_rc, ps_out, _ = run_cmd(["ps", "-axo", "pid=,args="], timeout=4.0)
+    if ps_rc == 0:
+        for line in ps_out.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit() and "wideboi" in parts[1] and "server" in parts[1]:
+                server_args = parts[1]
+                _, lsof_out, _ = run_cmd(["lsof", "-a", "-p", parts[0], "-d", "cwd", "-Fn"], timeout=3.0)
+                for l in lsof_out.splitlines():
+                    if l.startswith("n"):
+                        server_cwd = l[1:]
+                        break
+                break
+
+    web_info = discover_wideboi_web(wideboi_bin, active_sock, server_args, server_cwd)
+    return {"available": True, "error": "", "panes": panes, "web": web_info}
 
 
 def probe_processes() -> List[Dict[str, Any]]:

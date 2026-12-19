@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from ..ansi import classify_pane, is_agent_pane, strip_sgr
 from ..condense import compute_cursor, format_condensed_context
@@ -118,11 +119,37 @@ def _pick_transcript_for_pane(
     return None
 
 
+def _build_wideboi_pane_url(
+    pane_id: int,
+    web_info: dict[str, Any],
+    *,
+    wideboi_url: str = "",
+    wideboi_host: str = "portia",
+) -> str:
+    token = str(web_info.get("token") or "")
+    params: list[tuple[str, str]] = [("pane", str(pane_id))]
+    if token:
+        params.append(("token", token))
+
+    if wideboi_url:
+        base = wideboi_url.rstrip("/")
+        sep = "&" if "?" in base else "?"
+        return f"{base}{sep}{urlencode(params)}"
+
+    port = web_info.get("port")
+    if not port:
+        return ""
+    scheme = "https" if web_info.get("tls", True) else "http"
+    host = wideboi_host or "portia"
+    return f"{scheme}://{host}:{int(port)}/?{urlencode(params)}"
+
+
 def build_sessions_from_probe(
     payload: dict[str, Any],
     *,
     host_label: str = "portia",
     wideboi_url: str = "",
+    wideboi_host: str = "portia",
     idle_after_minutes: int = 240,
     now: datetime | None = None,
 ) -> list[SessionRecord]:
@@ -297,8 +324,13 @@ def build_sessions_from_probe(
         ]
         native_id = (t_match.get("session_id") if t_match else "") or f"pane-{pane_id}"
 
-        wb_base = wideboi_url.rstrip("/")
-        session_url = f"{wb_base}/?pane={pane_id}" if wb_base else ""
+        web_info = wideboi.get("web") or {}
+        session_url = _build_wideboi_pane_url(
+            pane_id,
+            web_info,
+            wideboi_url=wideboi_url,
+            wideboi_host=wideboi_host or host_label,
+        )
 
         sessions.append(
             SessionRecord(
@@ -514,7 +546,10 @@ async def collect_portia(settings: Settings) -> CollectionResult:
 
     wb_info = payload.get("wideboi", {})
     sessions = build_sessions_from_probe(
-        payload, host_label="portia", wideboi_url=settings.portia_wideboi_url
+        payload,
+        host_label="portia",
+        wideboi_url=settings.portia_wideboi_url,
+        wideboi_host=settings.portia_wideboi_host,
     )
     degraded_msg = ""
     status_val = "ok"

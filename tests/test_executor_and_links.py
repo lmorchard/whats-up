@@ -50,6 +50,7 @@ def test_deep_links_for_decafclaw_and_portia_wideboi() -> None:
             "collected_at": now.isoformat(),
             "wideboi": {
                 "available": True,
+                "web": {"port": 8099, "tls": True, "token": "foobarbaz"},
                 "panes": [
                     {
                         "pane": 28,
@@ -65,10 +66,28 @@ def test_deep_links_for_decafclaw_and_portia_wideboi() -> None:
             "transcripts": [],
             "git": {},
         },
-        wideboi_url="http://portia:8089",
         now=now,
     )
-    assert portia[0].to_api_dict()["url"] == "http://portia:8089/?pane=28"
+    assert portia[0].to_api_dict()["url"] == "https://portia:8099/?pane=28&token=foobarbaz"
+
+
+def test_discover_wideboi_web_reads_toml_and_server_log(tmp_path: Path) -> None:
+    from whats_up.collectors.portia_probe import discover_wideboi_web
+
+    repo = tmp_path / "wideboi"
+    (repo / "bin").mkdir(parents=True)
+    wb_bin = repo / "bin" / "wideboi"
+    wb_bin.write_text("#!/bin/sh\n")
+    (repo / ".wideboi.toml").write_text(
+        'session = "wideboi"\nwebsocket = "0.0.0.0:8099"\nwebsocket_token = "secret123"\n'
+    )
+    sock = tmp_path / "wideboi.sock"
+    sock.write_text("")
+    (tmp_path / "wideboi.server.log").write_text(
+        'time=2026-12-18T22:52:32Z level=INFO msg="websocket server listening" addr=[::]:8099 token=***REDACTED*** tls=true\n'
+    )
+    web = discover_wideboi_web(str(wb_bin), str(sock), "", str(repo))
+    assert web == {"port": 8099, "tls": True, "token": "secret123"}
 
 
 async def test_reply_refuses_stale_fingerprint_without_sending(tmp_path: Path) -> None:

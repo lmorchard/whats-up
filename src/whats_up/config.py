@@ -37,9 +37,8 @@ class Settings:
     decafclaw_public_url: str = os.environ.get(
         "WHATSUP_DECAFCLAW_PUBLIC_URL", "https://decafclaw.bun-velociraptor.ts.net"
     )
-    portia_wideboi_url: str = os.environ.get(
-        "WHATSUP_PORTIA_WIDEBOI_URL", "http://portia:8089"
-    )
+    portia_wideboi_host: str = os.environ.get("WHATSUP_PORTIA_WIDEBOI_HOST", "portia")
+    portia_wideboi_url: str = os.environ.get("WHATSUP_PORTIA_WIDEBOI_URL", "")
     decafclaw_user: str = os.environ.get("WHATSUP_DECAFCLAW_USER", "lmorchard")
 
     # Scavenger / ghflow burndown collector
