@@ -30,6 +30,14 @@ def test_non_agent_panes_are_filtered_out() -> None:
     )
     assert (
         is_agent_pane(
+            title="~/.agents/skills/ghflow/bin/ghflow-runner watch",
+            wideboi_status="working",
+            lines=["Watching queue"],
+        )
+        is False
+    )
+    assert (
+        is_agent_pane(
             title="π ⠋ 🗂️ TRIA: Triage ghflow GitHub issues",
             wideboi_status="working",
             lines=["\x1b[38;2;131;246;104m⠏ 1m\x1b[39m > DeepSeek V4.1 Flash"],

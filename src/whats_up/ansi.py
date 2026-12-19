@@ -38,7 +38,7 @@ TURN_DONE = re.compile(r"·?\s*done\s+\d{1,2}:\d{2}\s*(?:AM|PM)?", re.IGNORECASE
 LIVE_TAIL = 8
 
 NON_AGENT_TITLES = re.compile(
-    r"^(?:btop|htop|top|watch|ghflow(?:\s+watch|\s+runner)?|tail|less|vim|nvim)$",
+    r"(?:^(?:btop|htop|top|watch|ghflow(?:\s+watch|\s+runner)?|tail|less|vim|nvim)$|\bghflow-runner\b)",
     re.IGNORECASE,
 )
 SHELL_PROMPT_TITLE = re.compile(r"^[a-zA-Z0-9_.-]+@[a-zA-Z0-9_.-]+:.*$")

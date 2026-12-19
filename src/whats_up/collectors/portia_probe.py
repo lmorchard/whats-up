@@ -31,7 +31,9 @@ def strip_wrappers(text: str) -> str:
     return WRAPPER_RE.sub("", text).strip()
 
 
-def run_cmd(cmd: List[str], timeout: float = 10.0) -> Tuple[int, str, str]:
+def run_cmd(
+    cmd: List[str], timeout: float = 10.0, env: Optional[Dict[str, str]] = None
+) -> Tuple[int, str, str]:
     try:
         proc = subprocess.run(
             cmd,
@@ -39,10 +41,41 @@ def run_cmd(cmd: List[str], timeout: float = 10.0) -> Tuple[int, str, str]:
             stderr=subprocess.PIPE,
             text=True,
             timeout=timeout,
+            env=env,
         )
         return proc.returncode, proc.stdout, proc.stderr
     except Exception as exc:
         return 1, "", str(exc)
+
+
+def discover_wideboi_socks() -> List[str]:
+    """Find candidate wideboi unix sockets across macOS TMPDIR and /tmp."""
+    import glob
+
+    patterns = []
+    tmpdir = os.environ.get("TMPDIR", "")
+    if tmpdir:
+        patterns.append(os.path.join(tmpdir.rstrip("/"), "wideboi-*", "*.sock"))
+    patterns.extend(
+        [
+            "/var/folders/*/*/T/wideboi-*/*.sock",
+            "/tmp/wideboi-*/*.sock",
+        ]
+    )
+    found: List[Tuple[float, str]] = []
+    seen = set()
+    for pat in patterns:
+        for path in glob.glob(pat):
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                mtime = 0.0
+            found.append((mtime, path))
+    found.sort(reverse=True)
+    return [p for _, p in found]
 
 
 def find_wideboi(explicit: str = "") -> Optional[str]:
@@ -68,7 +101,16 @@ def probe_wideboi(wideboi_bin: Optional[str], session: str = "") -> Dict[str, An
     if session:
         base += ["-L", session]
 
+    cmd_env: Optional[Dict[str, str]] = None
     rc, out, err = run_cmd(base + ["status"], timeout=10.0)
+    if rc != 0 and not session:
+        for sock in discover_wideboi_socks():
+            cand_env = {**os.environ, "WIDEBOI_SOCK": sock}
+            cand_rc, cand_out, cand_err = run_cmd(base + ["status"], timeout=10.0, env=cand_env)
+            if cand_rc == 0:
+                rc, out, err, cmd_env = cand_rc, cand_out, cand_err, cand_env
+                break
+
     if rc != 0:
         return {
             "available": False,
@@ -95,7 +137,11 @@ def probe_wideboi(wideboi_bin: Optional[str], session: str = "") -> Dict[str, An
         else:
             title = " ".join(rest).strip()
 
-        _, dump_out, _ = run_cmd(base + ["dump-pane", str(pane_id), "--ansi", "-n", "30"], timeout=5.0)
+        _, dump_out, _ = run_cmd(
+            base + ["dump-pane", str(pane_id), "--ansi", "-n", "30"],
+            timeout=5.0,
+            env=cmd_env,
+        )
         panes.append(
             {
                 "pane": pane_id,

@@ -19,7 +19,7 @@ from .models import BlockingPrompt
 from .store import WhatsUpStore
 
 _REMOTE_HELPER = r"""
-import json, os, shutil, subprocess, sys
+import glob, json, os, shutil, subprocess, sys
 from pathlib import Path
 
 req = json.loads(sys.stdin.read())
@@ -41,9 +41,29 @@ base = [wb]
 if req.get("session"):
     base += ["-L", req["session"]]
 
+def pick_env():
+    p = subprocess.run(base + ["status"], capture_output=True, text=True, timeout=8)
+    if p.returncode == 0 or req.get("session"):
+        return None
+    pats = []
+    td = os.environ.get("TMPDIR", "")
+    if td:
+        pats.append(os.path.join(td.rstrip("/"), "wideboi-*", "*.sock"))
+    pats.extend(["/var/folders/*/*/T/wideboi-*/*.sock", "/tmp/wideboi-*/*.sock"])
+    socks = []
+    for pat in pats:
+        socks.extend(glob.glob(pat))
+    for sock in sorted(set(socks), key=lambda s: os.path.getmtime(s), reverse=True):
+        env = {**os.environ, "WIDEBOI_SOCK": sock}
+        p2 = subprocess.run(base + ["status"], capture_output=True, text=True, timeout=8, env=env)
+        if p2.returncode == 0:
+            return env
+    return None
+
+cmd_env = pick_env()
 pane = str(req["pane"])
 if req["op"] == "dump":
-    p = subprocess.run(base + ["dump-pane", pane, "--ansi", "-n", "30"], capture_output=True, text=True, timeout=10)
+    p = subprocess.run(base + ["dump-pane", pane, "--ansi", "-n", "30"], capture_output=True, text=True, timeout=10, env=cmd_env)
     if p.returncode != 0:
         print(json.dumps({"ok": False, "error": p.stderr.strip() or f"dump-pane exited {p.returncode}"}))
     else:
@@ -53,7 +73,7 @@ elif req["op"] == "send":
         cmd = base + ["send", pane, step["text"]]
         if step.get("enter"):
             cmd.append("--enter")
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=cmd_env)
         if p.returncode != 0:
             print(json.dumps({"ok": False, "error": p.stderr.strip() or f"send exited {p.returncode}"}))
             raise SystemExit(0)
